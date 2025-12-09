@@ -1,0 +1,6 @@
+[library]
+name = "ui"
+version = 1.0.0
+include_dir = .
+src_filter = +<*> -<../>
+build_flags = -I .

@@ -1,0 +1,114 @@
+/**
+ * @file lv_conf.h
+ * Configuration file for LVGL
+ */
+
+#ifndef LV_CONF_H
+#define LV_CONF_H
+
+/* Color depth: 1 (monochrome), 8 (RGB332), 16 (RGB565), 32 (ARGB8888) */
+#define LV_COLOR_DEPTH 16
+
+/* Allocate objects' pixel buffers dynamically or statically?
+ * VDB (Virtual Display Buffer):
+ * VDB is a buffer in RAM that LVGL uses to draw the screen's content.
+ * VDB size = LV_HOR_RES_MAX * LV_VER_RES_MAX / 10 * LV_COLOR_DEPTH (bits) / 8 (conversion to bytes)
+ * You can set it to other values. For example, if you have 240x320 display and
+ * want to allocate 2 VDB you can set it to LV_HOR_RES_MAX * LV_VER_RES_MAX / 5 */
+#define LV_VDB_SIZE (480 * 320 / 10)
+
+/* Enable layout support */
+#define LV_USE_FLEX 1
+#define LV_USE_GRID 1
+
+/* When layout is none, use 0 */
+#define LV_LAYOUT_NONE 0
+
+/* Horizontal and vertical resolution of the display. */
+#define LV_HOR_RES_MAX 480
+#define LV_VER_RES_MAX 320
+
+/* Scaling factor of the display. For example if you set it to 2,
+ * all widgets will be 2x larger on the display. It helps to see and
+ * test the library on smaller displays. */
+#define LV_DPI_DEF 130
+
+/* Decide if you want to use the Serial Console for debugging
+ * Possible values:
+ *  LV_DEBUG_NONE    - No debugging
+ *  LV_DEBUG_WARN    - Logging with warnings
+ *  LV_DEBUG_INFO    - Logging with more info
+ *  LV_DEBUG_TRACE   - Logging with even more details
+ */
+#define LV_DEBUG_PRINT 1
+#define LV_DEBUG_WARN 1
+#define LV_DEBUG_INFO 0
+#define LV_DEBUG_TRACE 0
+
+/*==================
+ *  FEATURE USAGE
+ *==================*/
+
+/* ASSERT
+ * If enabled LV_ASSERT will be called if a buffer overflow is detected. */
+#define LV_USE_ASSERT_NULL 1
+#define LV_USE_ASSERT_MALLOC 1
+#define LV_USE_ASSERT_STYLE 0
+#define LV_USE_ASSERT_MEM_INTEGRITY 0
+#define LV_USE_ASSERT_OBJ 0
+
+/* Add a `user_data` to objects? Useful if you want to create a
+ * callback and store, for example, the button's ID there. */
+#define LV_USE_USER_DATA 1
+
+/* Garbage Collector settings
+ * Can track the created objects. It makes the object creation a tiny bit slower
+ * but can be very useful if you want to create only dynamically allocated objects
+ * or find leaks when the program ends before doing a clean shutdown */
+#define LV_USE_GC 0
+#if LV_USE_GC
+#endif
+
+/*========================
+ * STDLIB WRAPPER SETTINGS
+ *========================*/
+
+/* Possible values
+ * - LV_STDLIB_CLIB: POSIX C functions, default
+ * - LV_STDLIB_BUILTIN: Built-in implementation
+ * - LV_STDLIB_MICROPYTHON: MicroPython implementation
+ * - LV_STDLIB_CUSTOM: Implement the functions externally
+ */
+#define LV_STDLIB_CUSTOM 0
+
+/*==================
+ *  IMAGE DECODER
+ *==================*/
+
+/* Enable Montserrat font families */
+#define LV_FONT_MONTSERRAT_8 0
+#define LV_FONT_MONTSERRAT_10 0
+#define LV_FONT_MONTSERRAT_12 0
+#define LV_FONT_MONTSERRAT_14 1
+#define LV_FONT_MONTSERRAT_16 0
+#define LV_FONT_MONTSERRAT_18 1
+#define LV_FONT_MONTSERRAT_20 1
+#define LV_FONT_MONTSERRAT_22 0
+#define LV_FONT_MONTSERRAT_24 0
+#define LV_FONT_MONTSERRAT_26 1
+#define LV_FONT_MONTSERRAT_28 0
+#define LV_FONT_MONTSERRAT_30 0
+#define LV_FONT_MONTSERRAT_32 0
+#define LV_FONT_MONTSERRAT_34 0
+#define LV_FONT_MONTSERRAT_36 1
+#define LV_FONT_MONTSERRAT_38 0
+#define LV_FONT_MONTSERRAT_40 0
+#define LV_FONT_MONTSERRAT_42 1
+#define LV_FONT_MONTSERRAT_44 1
+#define LV_FONT_MONTSERRAT_46 0
+#define LV_FONT_MONTSERRAT_48 1
+
+/* Image decoder library */
+#define LV_IMAGE_CACHE_DEF_SIZE 0
+
+#endif /*LV_CONF_H*/

@@ -1,0 +1,9 @@
+#pragma once
+
+// -- WiFi Configuration --
+#define WIFI_SSID "YourSSID"
+#define WIFI_PASSWORD "YourPassword"
+
+// -- Server Configuration --
+#define SERVER_IP "192.168.1.235"
+#define SERVER_PORT 8765

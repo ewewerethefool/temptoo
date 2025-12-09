@@ -1,0 +1,138 @@
+# Bridge Configuration
+websocket:
+  host: "0.0.0.0"
+  port: 8765
+  history_size: 200
+  
+database:
+  enabled: true
+  type: "timescaledb"  # or "sqlite"
+  host: "localhost"
+  port: 5432
+  database: "powermetrics"
+  user: "bridge"
+  password: "changeme"
+  # Raw data retention
+  raw_retention_days: 7
+  # Enable continuous aggregates
+  enable_aggregates: true
+  
+logging:
+  level: "INFO"  # DEBUG, INFO, WARNING, ERROR
+  file: "/var/log/bridge/powermetrics.log"
+  max_size_mb: 100
+  backup_count: 5
+  
+health:
+  check_interval: 10  # seconds
+  metric_stale_threshold: 60  # seconds before marking stale
+  broadcast_health_interval: 30  # seconds
+  
+basen:
+  enabled: true
+  name_substring: "TP_BS-HWC-G100-2"
+  poll_interval: 0.2  # seconds between BLE polls (testing for ATT error stability)
+  reconnect_delay_initial: 3.0  # seconds
+  reconnect_delay_max: 60.0  # max exponential backoff
+  scan_timeout: 5.0  # BLE scan timeout
+  
+magnum:
+  enabled: true
+  command: "/opt/websocket-bridge/bridge/sources/magnum_direct.py"
+  device: "/dev/ttyUSB0"  # Changed from by-id symlink - USB device order changed after reboot
+  poll_interval: 1  # magdump --interval (continuous mode)
+  listen_duration: 300  # Listen continuously for 5 minutes per cycle (passive listening, no polling)
+  reconnect_delay_initial: 5.0
+  reconnect_delay_max: 300.0  # 5 minutes max
+  use_exponential_backoff: true
+  process_timeout: 30  # kill if no output for this many seconds
+  max_consecutive_failures: 5
+  
+  # Metrics to extract from magdump output
+  metric_keys:
+    # Inverter fields
+    - INV_vdc
+    - INV_adc
+    - INV_dc_power
+    - INV_VACout
+    - INV_VACin
+    - INV_AACout
+    - INV_AACin
+    - INV_ac_out_power
+    - INV_ac_in_power
+    - INV_Hz
+    - INV_tfmr
+    - INV_fet
+    - INV_mode
+    - INV_mode_text
+    - INV_fault
+    - INV_fault_text
+    # PT-100 C1 live status fields
+    - PT_battery
+    - PT_battery_voltage
+    - PT_battery_amps
+    - PT_pv_voltage
+    - PT_pv_amps
+    - PT_mode
+    - PT_mode_text
+    - PT_fault
+    - PT_fault_text
+    - PT_bat_temp
+    - PT_temp_inductor
+    - PT_temp_fet
+    - PT_temp_pcb
+    - PT_vbat_setpoint
+    - PT_rebulk_volts
+    - PT_charge_factor
+    # PT-100 C2 config/energy fields
+    - PT_model
+    - PT_firmware_revision
+    - PT_lifetime_kwhrs
+    - PT_resettable_kwhrs
+    - PT_lifetimeAH_MSB
+    - PT_lifetimeAH_LSB
+    - PT_info
+    - PT_info_text
+    - PT_days_since_full
+    - PT_vbat_min_daily
+    - PT_vbat_max_daily
+
+# Metric-specific configuration
+metrics:
+  # Default tolerances and intervals
+  defaults:
+    tolerance: 0.0
+    min_interval: 0.5
+    round_decimals: 2
+    
+  # Per-metric or pattern overrides
+  patterns:
+    "*.cell.*.voltage_v":
+      tolerance: 0.005
+      min_interval: 2.0
+      round_decimals: 3
+      
+    "*.status.pack_voltage_v":
+      tolerance: 0.01
+      min_interval: 0.5
+      round_decimals: 2
+      
+    "*.status.current_a":
+      tolerance: 0.1
+      min_interval: 0.5
+      round_decimals: 2
+      
+    "*.status.*_c":
+      tolerance: 0.2
+      min_interval: 1.0
+      round_decimals: 1
+      
+    "*.status.power_w":
+      tolerance: 1.0
+      min_interval: 0.5
+      round_decimals: 0
+      
+    "magnum.INV_*":
+      tolerance: 0.1
+      min_interval: 1.0
+      round_decimals: 2

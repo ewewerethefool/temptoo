@@ -1,0 +1,14 @@
+# WebSocket Bridge Requirements
+# Python 3.8+
+
+# WebSocket server
+websockets>=12.0
+
+# PostgreSQL with async support
+asyncpg>=0.29.0
+
+# BLE support for Basen battery
+bleak>=0.21.0
+
+# Configuration
+pyyaml>=6.0

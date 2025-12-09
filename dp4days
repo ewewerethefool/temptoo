@@ -1,0 +1,161 @@
+Here is a list of all the data we are able to capture from all three devices, followed by the corresponding MQTT topic whitelist.
+
+**Data We Can Capture**
+
+**Magnum PT100 Solar Charger**
+- Battery Voltage (V)
+- PV Voltage (V)
+- Battery Current (A)
+- Power (W)
+- Target Voltage (V)
+- Energy (kWh)
+- Charge Time (min)
+- Charge Mode
+- Regulation Mode
+- Relay State
+- Alarm State
+- Fan On
+- Day/Night
+- Battery Temp (°C)
+- Inductor Temp (°C)
+- FET Temp (°C)
+- Fault
+
+**Magnum Inverter**
+- Battery Voltage (V)
+- Battery Current (A)
+- AC Output Voltage (V)
+- AC Input Voltage (V)
+- AC Output Current (A)
+- AC Input Current (A)
+- DC Power (W)
+- AC Output Power (W)
+- AC Input Power (W)
+- Frequency (Hz)
+- Battery Temp (°C)
+- Transformer Temp (°C)
+- FET Temp (°C)
+- Mode
+- Fault
+- Generator Energy (kWh)
+
+**Basen Battery BMS**
+- State of Charge (%)
+- Pack Voltage (V)
+- Current (A)
+- Power (W)
+- Power Raw (W)
+- Average Temperature (°C)
+- Ambient Temperature (°C)
+- MOSFET Temperature (°C)
+- State of Health (%)
+- Remaining Capacity (Ah)
+- Nominal Capacity (Ah)
+- Cycle Count
+- Cell Count
+- Charge MOSFET
+- Discharge MOSFET
+- Alarm Bits
+- Temperature Sensor 1 (°C)
+- Temperature Sensor 2 (°C)
+- Temperature Sensor 3 (°C)
+- Temperature Sensor 4 (°C)
+- Cell 1 Voltage (V)
+- Cell 2 Voltage (V)
+- Cell 3 Voltage (V)
+- Cell 4 Voltage (V)
+- Cell 5 Voltage (V)
+- Cell 6 Voltage (V)
+- Cell 7 Voltage (V)
+- Cell 8 Voltage (V)
+- Cell 9 Voltage (V)
+- Cell 10 Voltage (V)
+- Cell 11 Voltage (V)
+- Cell 12 Voltage (V)
+- Cell 13 Voltage (V)
+- Cell 14 Voltage (V)
+- Cell 15 Voltage (V)
+- Cell 16 Voltage (V)
+- Energy Charged (kWh)
+- Energy Discharged (kWh)
+
+---
+
+**MQTT Topic Whitelist**
+
+**Magnum PT100 Topics**
+- magnum/pt100/battery_voltage
+- magnum/pt100/pv_voltage
+- magnum/pt100/battery_amps
+- magnum/pt100/power_w
+- magnum/pt100/target_voltage
+- magnum/pt100/pt100_energy
+- magnum/pt100/charge_time
+- magnum/pt100/mode
+- magnum/pt100/regulation
+- magnum/pt100/relay_state
+- magnum/pt100/alarm_state
+- magnum/pt100/fan_on
+- magnum/pt100/day
+- magnum/pt100/battery_temp
+- magnum/pt100/inductor_temp
+- magnum/pt100/fet_temp
+- magnum/pt100/fault
+
+**Magnum Inverter Topics**
+- magnum/inverter/vdc
+- magnum/inverter/adc
+- magnum/inverter/vac_out
+- magnum/inverter/vac_in
+- magnum/inverter/aac_out
+- magnum/inverter/aac_in
+- magnum/inverter/dc_power
+- magnum/inverter/ac_out_power
+- magnum/inverter/ac_in_power
+- magnum/inverter/hz
+- magnum/inverter/bat_temp
+- magnum/inverter/tfmr
+- magnum/inverter/fet
+- magnum/inverter/mode
+- magnum/inverter/fault
+- magnum/inverter/generator_kwh
+
+**Basen BMS Topics**
+- basen/status/soc_pct
+- basen/status/pack_voltage_v
+- basen/status/current_a
+- basen/status/power_w
+- basen/status/power_w_raw
+- basen/status/temp_avg_c
+- basen/status/temp_ambient_c
+- basen/status/temp_mosfet_c
+- basen/status/soh_pct
+- basen/info/remaining_capacity_ah
+- basen/info/nominal_capacity_ah
+- basen/info/cycle_count
+- basen/info/cell_count
+- basen/mosfet/charge_mosfet_on
+- basen/mosfet/discharge_mosfet_on
+- basen/mosfet/alarm_bits
+- basen/temp/sensor_1_c
+- basen/temp/sensor_2_c
+- basen/temp/sensor_3_c
+- basen/temp/sensor_4_c
+- basen/cell/1/voltage_v
+- basen/cell/2/voltage_v
+- basen/cell/3/voltage_v
+- basen/cell/4/voltage_v
+- basen/cell/5/voltage_v
+- basen/cell/6/voltage_v
+- basen/cell/7/voltage_v
+- basen/cell/8/voltage_v
+- basen/cell/9/voltage_v
+- basen/cell/10/voltage_v
+- basen/cell/11/voltage_v
+- basen/cell/12/voltage_v
+- basen/cell/13/voltage_v
+- basen/cell/14/voltage_v
+- basen/cell/15/voltage_v
+- basen/cell/16/voltage_v
+- basen/energy/energy_charged_kwh
+- basen/energy/energy_discharged_kwh

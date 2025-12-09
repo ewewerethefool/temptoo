@@ -1,0 +1,300 @@
+#!/usr/bin/env python3
+"""Basen battery BLE data source using Tian Power protocol."""
+
+import asyncio
+import logging
+import time
+from typing import Dict, Any, Optional, Callable
+from bleak import BleakClient, BleakScanner
+from bleak.exc import BleakError
+
+from ..protocols.tian import TianProtocol
+
+logger = logging.getLogger("bridge.sources.basen")
+
+
+class BasenSource:
+    """Basen battery BLE data source with connection management."""
+    
+    def __init__(self, config: Dict[str, Any], callback: Callable):
+        self.config = config
+        self.callback = callback  # Function to call with new metrics
+        
+        self.device_name = config.get('name_substring', config.get('device_name', 'TP_BS-HWC-G100-2'))
+        self.device_address = config.get('device_address')  # Optional MAC
+        self.poll_interval = config.get('poll_interval', 0.1)
+        
+        # UUIDs for Tian Power protocol
+        self.uuid_notify = config.get('uuid_notify', '0000ff01-0000-1000-8000-00805f9b34fb')
+        self.uuid_write = config.get('uuid_write', '0000ff02-0000-1000-8000-00805f9b34fb')
+        
+        # Exponential backoff settings
+        retry = config.get('retry', {})
+        self.initial_backoff = retry.get('initial_backoff', 2)
+        self.max_backoff = retry.get('max_backoff', 60)
+        self.backoff_multiplier = retry.get('multiplier', 2)
+        self.scan_timeout = retry.get('scan_timeout', 10)
+        
+        # State tracking
+        self.client: Optional[BleakClient] = None
+        self.connected = False
+        self.consecutive_failures = 0
+        self.current_backoff = self.initial_backoff
+        self.last_success = None
+        self.last_error = None
+        
+        # Protocol parser
+        self.protocol = TianProtocol()
+        
+        self._task = None
+        self._notification_buffer = bytearray()
+    
+    def _reset_backoff(self):
+        """Reset backoff timer after successful operation."""
+        self.consecutive_failures = 0
+        self.current_backoff = self.initial_backoff
+    
+    def _increase_backoff(self):
+        """Increase backoff timer after failure."""
+        self.consecutive_failures += 1
+        self.current_backoff = min(
+            self.current_backoff * self.backoff_multiplier,
+            self.max_backoff
+        )
+        logger.warning(f"Basen connection failed {self.consecutive_failures} times, "
+                      f"backing off {self.current_backoff}s")
+    
+    async def _find_device(self) -> Optional[str]:
+        """Scan for Basen device and return address."""
+        if self.device_address:
+            return self.device_address
+        
+        try:
+            logger.info(f"Scanning for '{self.device_name}'...")
+            devices = await BleakScanner.discover(timeout=self.scan_timeout)
+            
+            for device in devices:
+                if device.name and self.device_name.lower() in device.name.lower():
+                    logger.info(f"Found device: {device.name} ({device.address})")
+                    return device.address
+            
+            logger.warning(f"Device '{self.device_name}' not found in scan")
+            return None
+            
+        except Exception as e:
+            logger.error(f"BLE scan error: {e}")
+            return None
+    
+    def _notification_handler(self, sender: int, data: bytes):
+        """Handle BLE notifications from device."""
+        try:
+            logger.info(f">>> BLE NOTIFICATION: {len(data)} bytes from {sender}, hex={data.hex()}")
+            
+            # Append to buffer
+            self._notification_buffer.extend(data)
+            
+            # Look for complete frames
+            while len(self._notification_buffer) >= 4:
+                # Check for frame start
+                if self._notification_buffer[0] != TianProtocol.FRAME_START:
+                    # Discard byte and keep looking
+                    logger.debug(f"Discarding invalid start byte: {self._notification_buffer[0]:#04x}")
+                    self._notification_buffer.pop(0)
+                    continue
+                
+                # Get frame type and length
+                frame_type = self._notification_buffer[1]
+                frame_len = self._notification_buffer[2]
+                
+                # Full frame length = header(3) + data(len) + checksum(1)
+                full_len = 3 + frame_len + 1
+                
+                if len(self._notification_buffer) < full_len:
+                    # Wait for more data
+                    logger.debug(f"Incomplete frame: have {len(self._notification_buffer)}, need {full_len}")
+                    break
+                
+                # Extract frame
+                frame = bytes(self._notification_buffer[:full_len])
+                self._notification_buffer = self._notification_buffer[full_len:]
+                
+                logger.debug(f"Processing frame: type={frame_type:#04x}, len={frame_len}, data={frame.hex()}")
+                
+                # Parse frame
+                metrics = self.protocol.get_metrics(frame_type, frame)
+                
+                if metrics:
+                    logger.info(f">>> PARSED METRICS: {len(metrics)} metrics from frame {frame_type:#04x}: {list(metrics.keys())}")
+                    # Send to callback
+                    asyncio.create_task(self.callback('basen', metrics))
+                    self.last_success = time.time()
+                    self._reset_backoff()
+                else:
+                    logger.warning(f"Frame {frame_type:#04x} produced no metrics")
+                
+        except Exception as e:
+            logger.error(f">>> NOTIFICATION HANDLER ERROR: {e}", exc_info=True)
+    
+    async def _connect(self) -> bool:
+        """Connect to BLE device."""
+        try:
+            # Find device
+            logger.debug("Starting device scan...")
+            address = await self._find_device()
+            if not address:
+                logger.warning("Device not found in scan")
+                return False
+            
+            logger.info(f"Connecting to {address}...")
+            
+            # Create client
+            self.client = BleakClient(address)
+            await self.client.connect()
+            
+            if not self.client.is_connected:
+                logger.error("Failed to connect to device (is_connected=False)")
+                return False
+            
+            logger.info("Connected to Basen battery")
+            
+            # Start notifications
+            logger.debug(f"Starting notifications on {self.uuid_notify}")
+            await self.client.start_notify(self.uuid_notify, self._notification_handler)
+            logger.info("Notifications enabled")
+            
+            self.connected = True
+            self._reset_backoff()
+            logger.info("Connection fully established and ready")
+            return True
+            
+        except Exception as e:
+            logger.error(f"Connection error: {e}", exc_info=True)
+            self.last_error = str(e)
+            self.connected = False
+            return False
+    
+    async def _disconnect(self):
+        """Disconnect from BLE device."""
+        if self.client:
+            try:
+                if self.client.is_connected:
+                    await self.client.stop_notify(self.uuid_notify)
+                    await self.client.disconnect()
+                logger.info("Disconnected from Basen battery")
+            except Exception as e:
+                logger.error(f"Disconnect error: {e}")
+            finally:
+                self.client = None
+                self.connected = False
+    
+    async def _request_data(self, frame_type: int):
+        """Request data from device by writing command."""
+        if not self.client or not self.client.is_connected:
+            logger.warning(f"Cannot request data - client not connected")
+            return
+        
+        try:
+            # Build request frame: [START, TYPE, LEN, CHECKSUM]
+            # For read commands, length is 0
+            frame = bytes([TianProtocol.FRAME_START, frame_type, 0x00])
+            checksum = sum(frame) & 0xFF
+            frame += bytes([checksum])
+            
+            logger.info(f">>> REQUESTING DATA: frame_type={frame_type:#04x}, command={frame.hex()}")
+            await self.client.write_gatt_char(self.uuid_write, frame, response=False)
+            logger.info(f">>> REQUEST SENT successfully")
+            
+        except BleakError as e:
+            logger.error(f"BLE write error: {e}")
+            self.connected = False
+        except Exception as e:
+            logger.error(f"Request data error: {e}")
+    
+    async def collection_loop(self):
+        """Main collection loop with exponential backoff."""
+        logger.info("Basen source started")
+        
+        # Alternate between requesting basic info and cell voltages
+        request_cycle = [
+            TianProtocol.FRAME_TYPE_BASIC,
+            TianProtocol.FRAME_TYPE_CELLS,
+        ]
+        cycle_index = 0
+        loop_count = 0
+        
+        while True:
+            loop_count += 1
+            logger.debug(f"Collection loop iteration {loop_count}, connected={self.connected}")
+            
+            try:
+                # Try to connect if not connected
+                if not self.connected:
+                    logger.info(f"Not connected, attempting connection (backoff={self.current_backoff}s)")
+                    success = await self._connect()
+                    
+                    if not success:
+                        logger.warning(f"Connection attempt failed, sleeping {self.current_backoff}s")
+                        self._increase_backoff()
+                        await asyncio.sleep(self.current_backoff)
+                        continue
+                    
+                    logger.info("Connection successful, starting data collection")
+                
+                # Check connection health first
+                if self.client and not self.client.is_connected:
+                    logger.warning("BLE connection health check failed - connection lost")
+                    self.connected = False
+                    await self._disconnect()
+                    self._increase_backoff()
+                    logger.info(f"Will retry after {self.current_backoff}s")
+                    await asyncio.sleep(self.current_backoff)
+                    continue
+                
+                # Request data based on cycle
+                frame_type = request_cycle[cycle_index]
+                logger.debug(f"Requesting frame type {frame_type:#04x}")
+                await self._request_data(frame_type)
+                cycle_index = (cycle_index + 1) % len(request_cycle)
+                
+                # Wait for poll interval before next request
+                logger.debug(f"Waiting {self.poll_interval}s before next request")
+                await asyncio.sleep(self.poll_interval)
+                
+            except asyncio.CancelledError:
+                logger.info("Collection loop cancelled")
+                raise
+            except Exception as e:
+                logger.error(f"Basen collection error: {e}", exc_info=True)
+                self.last_error = str(e)
+                self.connected = False
+                await self._disconnect()
+                self._increase_backoff()
+                logger.info(f"Error recovery: will retry after {self.current_backoff}s")
+                await asyncio.sleep(self.current_backoff)
+    
+    def start(self):
+        """Start collection task."""
+        if self._task is None or self._task.done():
+            self._task = asyncio.create_task(self.collection_loop())
+            logger.info("Basen collection task started")
+    
+    async def stop(self):
+        """Stop collection task."""
+        logger.info("Stopping Basen source")
+        
+        # Cancel task
+        if self._task and not self._task.done():
+            self._task.cancel()
+        
+        # Disconnect
+        await self._disconnect()
+    
+    def get_status(self) -> Dict[str, Any]:
+        """Get current source status."""
+        return {
+            'connected': self.connected,
+            'consecutive_failures': self.consecutive_failures,
+            'current_backoff': self.current_backoff,
+            'last_success': self.last_success,
+            'last_error': self.last_error,
+        }

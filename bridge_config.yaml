@@ -1,0 +1,37 @@
+# Complete Bridge Configuration
+# Configuration for Magnum + Basen + PT100 data bridge
+
+# Serial Configuration
+serial:
+  port: "/dev/ttyUSB0"
+  baudrate: 19200
+
+# WebSocket Server
+websocket:
+  host: "0.0.0.0"
+  port: 8765
+  history_size: 200
+
+# MQTT Configuration
+mqtt:
+  broker: "192.168.1.235"
+  port: 1883
+  
+# PT100 Solar Charger Polling
+pt100:
+  enabled: true
+  poll_interval_seconds: 5  # How often to poll PT100 (5-30 recommended)
+  gap_threshold_seconds: 0.5  # Minimum gap to detect before polling
+  
+# Basen BMS Configuration
+basen:
+  enabled: true
+  ble_name_substring: "TP_BS-HWC-G100-2"
+  poll_interval_seconds: 1.0
+  reconnect_delay_seconds: 10
+
+# Logging
+logging:
+  level: "DEBUG"  # DEBUG, INFO, WARNING, ERROR
+  file: "/tmp/complete_bridge_debug.log"
+  console: true

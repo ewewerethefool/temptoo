@@ -1,0 +1,320 @@
+#!/usr/bin/env python3
+"""Main WebSocket bridge orchestrator."""
+
+import asyncio
+import logging
+import signal
+import sys
+from typing import Dict, Any, Set, Optional
+from pathlib import Path
+
+import websockets
+from websockets.server import WebSocketServerProtocol, serve
+from websockets.exceptions import ConnectionClosed
+
+# Import bridge modules
+from .config import Config
+from .database import DatabaseManager
+from .metrics import MetricStore
+from .health import HealthMonitor
+from .sources.magnum import MagnumSource
+from .sources.basen import BasenSource
+
+logger = logging.getLogger("bridge")
+
+
+class WebSocketBridge:
+    """Main bridge coordinating data sources, database, and WebSocket server."""
+    
+    def __init__(self, config_path: str = "config.yaml"):
+        # Load configuration
+        self.config = Config(config_path)
+        
+        # Setup logging
+        self._setup_logging()
+        
+        # Components
+        self.db: Optional[DatabaseManager] = None
+        self.metrics: Optional[MetricStore] = None
+        self.health: Optional[HealthMonitor] = None
+        self.magnum: Optional[MagnumSource] = None
+        self.basen: Optional[BasenSource] = None
+        
+        # WebSocket state
+        self.clients: Set[WebSocketServerProtocol] = set()
+        self.server = None
+        
+        # Database batch buffer
+        self.db_buffer = []
+        self.db_buffer_size = self.config.database.get('batch_size', 100)
+        self.db_flush_interval = self.config.database.get('flush_interval', 5)
+        self._db_flush_task = None
+        
+        # Shutdown flag
+        self.running = False
+    
+    def _setup_logging(self):
+        """Configure logging based on config."""
+        log_cfg = self.config.logging
+        
+        level = getattr(logging, log_cfg.get('level', 'INFO').upper())
+        log_format = log_cfg.get('format', '%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+        
+        logging.basicConfig(
+            level=level,
+            format=log_format,
+            handlers=[logging.StreamHandler(sys.stdout)]
+        )
+        
+        # File handler if specified
+        if 'file' in log_cfg:
+            file_handler = logging.FileHandler(log_cfg['file'])
+            file_handler.setFormatter(logging.Formatter(log_format))
+            logging.getLogger().addHandler(file_handler)
+    
+    async def _on_metric_update(self, source: str, metrics: Dict[str, float]):
+        """Callback when source has new metrics."""
+        try:
+            # Update metric store
+            changed_metrics = {}
+            if self.metrics:
+                for name, value in metrics.items():
+                    if self.metrics.should_broadcast(name, value):
+                        self.metrics.update(name, value)
+                        changed_metrics[name] = value
+            
+            # Broadcast to WebSocket clients if any changed
+            if changed_metrics:
+                await self._broadcast_metrics(changed_metrics)
+            
+            # Add to database buffer
+            for name, value in metrics.items():
+                self.db_buffer.append((name, value))
+            
+            # Flush if buffer full
+            if len(self.db_buffer) >= self.db_buffer_size:
+                await self._flush_database_buffer()
+            
+            # Update health monitor
+            if self.health:
+                self.health.update_source_activity(source)
+            
+        except Exception as e:
+            logger.error(f"Error processing metrics from {source}: {e}")
+    
+    async def _broadcast_metrics(self, metrics: Dict[str, float]):
+        """Broadcast metrics to all connected WebSocket clients."""
+        if not self.clients:
+            return
+        
+        try:
+            # Format as array of [name, value] pairs
+            message = [[name, value] for name, value in metrics.items()]
+            
+            # Send to all clients
+            disconnected = set()
+            for client in self.clients:
+                try:
+                    await client.send(str(message))
+                except Exception as e:
+                    logger.warning(f"Failed to send to client: {e}")
+                    disconnected.add(client)
+            
+            # Remove disconnected clients
+            self.clients -= disconnected
+            
+        except Exception as e:
+            logger.error(f"Broadcast error: {e}")
+    
+    async def _broadcast_health(self, health_data: Dict[str, Any]):
+        """Broadcast health status to clients."""
+        if not self.clients:
+            return
+        
+        try:
+            # Send as special health message
+            import json
+            message = json.dumps(health_data)
+            
+            disconnected = set()
+            for client in self.clients:
+                try:
+                    await client.send(message)
+                except Exception:
+                    disconnected.add(client)
+            
+            self.clients -= disconnected
+            
+        except Exception as e:
+            logger.error(f"Health broadcast error: {e}")
+    
+    async def _flush_database_buffer(self):
+        """Flush buffered metrics to database."""
+        if not self.db_buffer or not self.db:
+            return
+        
+        try:
+            await self.db.store_metrics_batch(self.db_buffer)
+            logger.debug(f"Flushed {len(self.db_buffer)} metrics to database")
+            self.db_buffer.clear()
+        except Exception as e:
+            logger.error(f"Database flush error: {e}")
+    
+    async def _database_flush_loop(self):
+        """Periodic database buffer flush."""
+        while self.running:
+            await asyncio.sleep(self.db_flush_interval)
+            await self._flush_database_buffer()
+    
+    async def _handle_websocket_client(self, websocket: WebSocketServerProtocol):
+        """Handle WebSocket client connection."""
+        client_addr = websocket.remote_address
+        logger.info(f"Client connected: {client_addr}")
+        
+        # Add to clients set
+        self.clients.add(websocket)
+        
+        try:
+            # Send current metric snapshot
+            current_metrics = self.metrics.get_all() if self.metrics else {}
+            if current_metrics:
+                message = [[name, value] for name, value in current_metrics.items()]
+                await websocket.send(str(message))
+            
+            # Keep connection alive (we only send, don't receive)
+            async for _ in websocket:
+                pass  # Ignore any messages from client
+                
+        except ConnectionClosed:
+            logger.info(f"Client disconnected: {client_addr}")
+        except Exception as e:
+            logger.error(f"Client error {client_addr}: {e}")
+        finally:
+            self.clients.discard(websocket)
+    
+    async def start(self):
+        """Start the bridge."""
+        logger.info("Starting WebSocket bridge")
+        self.running = True
+        
+        # Initialize database
+        logger.info("Initializing database...")
+        self.db = DatabaseManager(self.config.database)
+        await self.db.connect()
+        await self.db._init_schema()
+        
+        # Initialize metric store
+        logger.info("Initializing metric store...")
+        self.metrics = MetricStore(self.config.get('metrics', {}))
+        
+        # Initialize health monitor
+        logger.info("Initializing health monitor...")
+        self.health = HealthMonitor(
+            self.config.health,
+            self.metrics,
+            self._broadcast_health
+        )
+        
+        # Initialize data sources
+        logger.info("Initializing Magnum source...")
+        self.magnum = MagnumSource(self.config.magnum, self._on_metric_update)
+        
+        logger.info("Initializing Basen source...")
+        self.basen = BasenSource(self.config.basen, self._on_metric_update)
+        
+        # Start WebSocket server
+        ws_cfg = self.config.websocket
+        host = ws_cfg.get('host', '0.0.0.0')
+        port = ws_cfg.get('port', 8765)
+        
+        logger.info(f"Starting WebSocket server on {host}:{port}")
+        self.server = await serve(
+            self._handle_websocket_client,
+            host,
+            port
+        )
+        
+        # Start data sources
+        logger.info("Starting data sources...")
+        self.magnum.start()
+        self.basen.start()
+        
+        # Start health monitor
+        self.health.start()
+        
+        # Start database flush task
+        self._db_flush_task = asyncio.create_task(self._database_flush_loop())
+        
+        # Update health monitor with source references
+        self.health.update_source_status('magnum', False)
+        self.health.update_source_status('basen', False)
+        
+        logger.info("Bridge started successfully")
+    
+    async def stop(self):
+        """Stop the bridge."""
+        logger.info("Stopping WebSocket bridge")
+        self.running = False
+        
+        # Stop data sources
+        if self.magnum:
+            await self.magnum.stop()
+        if self.basen:
+            await self.basen.stop()
+        
+        # Stop health monitor
+        if self.health:
+            self.health.stop()
+        
+        # Stop database flush task
+        if self._db_flush_task:
+            self._db_flush_task.cancel()
+        
+        # Flush remaining data
+        await self._flush_database_buffer()
+        
+        # Close WebSocket server
+        if self.server:
+            self.server.close()
+            await self.server.wait_closed()
+        
+        # Disconnect database
+        if self.db:
+            await self.db.disconnect()
+        
+        logger.info("Bridge stopped")
+    
+    async def run(self):
+        """Run the bridge until interrupted."""
+        await self.start()
+        
+        # Wait for interrupt
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            pass
+        finally:
+            await self.stop()
+
+
+async def main():
+    """Main entry point."""
+    # Setup signal handlers
+    bridge = WebSocketBridge()
+    
+    loop = asyncio.get_event_loop()
+    
+    def signal_handler(sig, frame):
+        logger.info(f"Received signal {sig}, shutting down...")
+        asyncio.create_task(bridge.stop())
+        loop.stop()
+    
+    signal.signal(signal.SIGINT, signal_handler)
+    signal.signal(signal.SIGTERM, signal_handler)
+    
+    # Run bridge
+    await bridge.run()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

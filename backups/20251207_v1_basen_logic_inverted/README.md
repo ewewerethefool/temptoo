@@ -1,0 +1,1 @@
+This is a backup of the complete_bridge.py script BEFORE correcting the inverted Basen BMS power logic. In this version, a negative power value (discharging) was incorrectly being treated as charging.

@@ -1,0 +1,9 @@
+PT-100  Firmware Version 1.1 (Release date 2-22-2016)
+---
+Improved battery voltage, battery current and PV voltage accuracy.
+Improved operation at low power modes including MPPT.
+Improved handling on Internal Frequency (P04) and Above Voltage Regulation (P05) power status’. 
+Fixed issue on how equalize charge was engaging.
+Improved detection of power supply fault (F02).
+Improved start-up routine and battery ramp up to help with testing in manufacturing.
+
