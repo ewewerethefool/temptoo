@@ -184,7 +184,9 @@ bool parse_ws_frame(WiFiClient &client, char *out_payload, int &out_len) {
     }
 
     byte header[2];
-    client.readBytes(header, 2);
+    if (client.readBytes(header, 2) != 2) {
+        return false;
+    }
 
     bool fin = header[0] & 0x80;
     byte opcode = header[0] & 0x0F;
@@ -192,15 +194,34 @@ bool parse_ws_frame(WiFiClient &client, char *out_payload, int &out_len) {
     uint64_t payload_len = header[1] & 0x7F;
 
 #if WS_DEBUG
-    Serial.printf("[WS-FRAME] FIN: %d, Opcode: %d, Masked: %d, Payload Len: %llu\n", fin, opcode, masked, payload_len);
+    Serial.printf("[WS-FRAME] FIN: %d, Opcode: %d, Masked: %d, Initial payload len: %llu\n", fin, opcode, masked, payload_len);
 #endif
 
     if (opcode == 0x8) { // Close frame
 #if WS_DEBUG
         Serial.println("[WS-FRAME] Received close frame.");
 #endif
+        // Read the rest of the frame to keep the connection clean
+        uint16_t close_code = 0;
+        if (payload_len >= 2) {
+            byte close_payload[2];
+            client.readBytes(close_payload, 2);
+            close_code = (close_payload[0] << 8) | close_payload[1];
+#if WS_DEBUG
+            Serial.printf("[WS-FRAME] Close code: %d\n", close_code);
+#endif
+        }
         websocket_disconnect();
         return false;
+    }
+    
+    if (opcode != 0x1) { // We only support text frames
+#if WS_DEBUG
+        Serial.printf("[WS-FRAME] Unsupported opcode: %d\n", opcode);
+#endif
+        // Skip the frame
+        for(uint64_t i = 0; i < payload_len; i++) client.read();
+        return true; // Frame is "handled" by skipping it
     }
 
     if (payload_len == 126) {
@@ -223,8 +244,10 @@ bool parse_ws_frame(WiFiClient &client, char *out_payload, int &out_len) {
 #if WS_DEBUG
         Serial.printf("[WS-FRAME] Incomplete payload: got %d, need %llu\n", client.available(), payload_len);
 #endif
-        // This is tricky, we should not have read the header if the full payload is not here.
-        // For now, we'll just fail. A real implementation would need to buffer the header.
+        // This is where things get tricky. We should not have read the header.
+        // A robust client would buffer the header and wait.
+        // For now, we'll treat this as a failure and let the next tick try again.
+        // To prevent being stuck, we should probably disconnect.
         return false;
     }
 
@@ -234,13 +257,24 @@ bool parse_ws_frame(WiFiClient &client, char *out_payload, int &out_len) {
 #endif
         // Discard payload to prevent buffer overflow
         for (uint64_t i = 0; i < payload_len; i++) {
-            client.read();
+            if(client.read() == -1) {
+#if WS_DEBUG
+                Serial.println("[WS-FRAME] Failed to discard large payload.");
+#endif
+                return false;
+            }
         }
         out_len = 0;
-        return true; // Frame is processed, just with no payload
+        return true; // Frame is processed (by discarding), no payload to return
     }
 
-    client.readBytes(out_payload, payload_len);
+    if (client.readBytes(out_payload, payload_len) != payload_len) {
+#if WS_DEBUG
+        Serial.println("[WS-FRAME] Failed to read full payload.");
+#endif
+        return false;
+    }
+    
     out_len = payload_len;
     out_payload[out_len] = 0; // Null-terminate
 
