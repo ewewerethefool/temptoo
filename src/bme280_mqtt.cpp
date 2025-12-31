@@ -5,36 +5,14 @@
 #include <PubSubClient.h>
 #include "bme280_mqtt.h"
 
-#define BME_SCK 18
-#define BME_MISO 19
-#define BME_MOSI 23
-#define BME_CS 5
-
 Adafruit_BME280 bme; // I2C
 
-extern const char* ssid;
-extern const char* password;
-extern const char* mqtt_server;
-
-extern WiFiClient espClient;
-extern PubSubClient client;
-
-void setup_bme280_mqtt() {
-  Serial.println(F("BME280 test"));
-
-  unsigned status;
-  
-  // The board initializes the I2C bus. We just need to begin the sensor.
-  // Wire.begin(8, 9); // Explicitly begin I2C on SDA=8, SCL=9 - THIS IS THE CONFLICT
-  // delay(100); // Add a small delay
-  // default settings
-  status = bme.begin(0x76);  
-  if (!status) {
-    Serial.println("Could not find a valid BME280 sensor, check wiring and address!");
-    while (1);
-  }
-  
-  Serial.println("-- BME280 Initialized --");
+void setup_bme280_mqtt(TwoWire *i2c_bus) {
+    Serial.println("BME280 setup using provided I2C bus");
+    if (!bme.begin(0x76, i2c_bus)) {
+        Serial.println("Could not find a valid BME280 sensor, check wiring and address!");
+        while (1) delay(10);
+    }
 }
 
 void loop_bme280_mqtt() { 

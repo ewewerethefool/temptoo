@@ -252,7 +252,7 @@ void setup() {
     // 2) LVGL port and the UI
     Serial.println("Step 2: Initializing LVGL port and UI");
     g_board->begin();
-    lvgl_port_init(g_board->get_display());
+    lvgl_port_init(g_board->getLCD(), g_board->getTouch());
     lvgl_port_lock(-1);
     ui_init();
     lvgl_port_unlock();
@@ -260,7 +260,8 @@ void setup() {
 
     // 3) Initialize BME280 Sensor
     Serial.println("Step 3: Initializing BME280");
-    setup_bme280_mqtt();
+    TwoWire *i2c_bus = g_board->getIO_Expander()->getBus()->getHandle();
+    setup_bme280_mqtt(i2c_bus);
 
     // 4) Create LVGL timers
     lv_timer_create(ui_timer_cb, 50, NULL);     // UI updates every 50ms
