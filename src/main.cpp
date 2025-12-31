@@ -288,6 +288,7 @@ void setup() {
 
     // 3) Initialize the BME280 Sensor
     Serial.println("Step 3: Initializing BME280 Sensor");
+    Wire.begin(8, 9); // Explicitly begin I2C on SDA=8, SCL=9
     if (!bme.begin(0x76)) {
         Serial.println("Could not find a valid BME280 sensor, check wiring!");
     } else {
