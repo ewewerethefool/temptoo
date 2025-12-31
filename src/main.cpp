@@ -249,50 +249,18 @@ void setup() {
         while(true) delay(1000);
     }
 
-    // 2) LVGL port init
-    Serial.println("Step 2: Initializing LVGL port");
-    
-    // Set black background
-    if (lv_disp_get_default()) {
-        lv_disp_t *disp = lv_disp_get_default();
-        lv_disp_set_bg_color(disp, lv_color_hex(0x000000));
-        lv_disp_set_bg_opa(disp, LV_OPA_COVER);
-    }
-    
-    lvgl_port_init(g_board->getLCD(), g_board->getTouch());
-    
-    // Clear theme
-    do { 
-        lv_disp_t *d = lv_disp_get_default(); 
-        if(d) lv_disp_set_theme(d, NULL); 
-        lv_obj_t *root = lv_scr_act(); 
-        lv_obj_remove_style_all(root); 
-        lv_obj_set_style_bg_color(root, lv_color_hex(0x000000), 0); 
-        lv_obj_set_style_bg_opa  (root, LV_OPA_COVER, 0); 
-    } while(0);
-    
-    // Ensure background is set
-    if (lv_disp_get_default()) {
-        lv_disp_t *disp = lv_disp_get_default();
-        lv_disp_set_bg_color(disp, lv_color_hex(0x000000));
-        lv_disp_set_bg_opa  (disp, LV_OPA_COVER);
-    }
-    
-    lv_obj_t *root = lv_scr_act();
-    lv_obj_set_style_bg_color(root, lv_color_hex(0x000000), 0);
-    lv_obj_set_style_bg_opa  (root, LV_OPA_COVER, 0);
-    lv_obj_clear_flag(root, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_scrollbar_mode(root, LV_SCROLLBAR_MODE_OFF);
-    lv_obj_set_style_border_width(root, 0, 0);
-    lv_obj_set_style_outline_width(root, 0, 0);
-    lv_obj_set_style_shadow_width(root, 0, 0);
-
-    // 3) Initialize the UI
-    Serial.println("Step 3: Initializing UI");
+    // 2) LVGL port and the UI
+    Serial.println("Step 2: Initializing LVGL port and UI");
+    g_board->begin();
+    lvgl_port_init(g_board->get_display());
     lvgl_port_lock(-1);
     ui_init();
     lvgl_port_unlock();
     g_ui_inited = true;
+
+    // 3) Initialize BME280 Sensor
+    Serial.println("Step 3: Initializing BME280");
+    setup_bme280_mqtt();
 
     // 4) Create LVGL timers
     lv_timer_create(ui_timer_cb, 50, NULL);     // UI updates every 50ms
@@ -326,10 +294,6 @@ void setup() {
     Serial.println("Step 6: Initializing MQTT");
     client.setServer(mqtt_server, mqtt_port);
     client.setCallback(mqtt_callback);
-
-    // 7) Initialize BME280
-    Serial.println("Step 7: Initializing BME280");
-    setup_bme280_mqtt();
 
     Serial.println("[ivegotthepower] Setup complete");
 }
