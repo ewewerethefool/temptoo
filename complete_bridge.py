@@ -274,11 +274,9 @@ def setup_mqtt():
             # and energy sensors need "total_increasing".
             if device_class == "power":
                 config["state_class"] = "measurement"
-            elif device_class == "battery":
-                config["state_class"] = "measurement"
             elif device_class == "energy":
                 config["state_class"] = "total_increasing"
-            else:
+            elif device_class in ["voltage", "current", "temperature", "frequency"]:
                 config["state_class"] = "measurement"
         
         mqtt_client.publish(f"homeassistant/sensor/{unique_id}/config", json.dumps(config), retain=True)
@@ -323,8 +321,12 @@ def setup_mqtt():
             config["unit_of_measurement"] = unit
         if device_class:
             config["device_class"] = device_class
-            # Power sensors for the energy dashboard need state_class: measurement
-            config["state_class"] = "measurement"
+            # For the HA Energy dashboard, power sensors need "measurement"
+            # and energy sensors need "total_increasing".
+            if device_class == "power":
+                config["state_class"] = "measurement"
+            elif device_class in ["voltage", "current", "temperature", "frequency"]:
+                config["state_class"] = "measurement"
         
         mqtt_client.publish(f"homeassistant/sensor/{unique_id}/config", json.dumps(config), retain=True)
 

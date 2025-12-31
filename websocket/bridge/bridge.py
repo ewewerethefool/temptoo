@@ -149,7 +149,7 @@ class WebSocketBridge:
             
             # Broadcast to WebSocket clients if any changed
             if changed_metrics:
-                await self._broadcast_metrics(changed_metrics)
+                await self._broadcast_metrics_individually(changed_metrics)
             
             # Add to database buffer
             for name, value in metrics.items():
@@ -211,6 +211,31 @@ class WebSocketBridge:
             
         except Exception as e:
             logger.error(f"Health broadcast error: {e}")
+    
+    async def _broadcast_metrics_individually(self, metrics: Dict[str, float]):
+        """Broadcast metrics to all connected WebSocket clients, one message per metric."""
+        if not self.clients:
+            return
+
+        disconnected = set()
+        for name, value in metrics.items():
+            try:
+                # Format as [name, value]
+                message = json.dumps([name, value])
+                
+                # Send to all WebSocket clients
+                for client in self.clients:
+                    try:
+                        await client.send(message)
+                    except Exception as e:
+                        logger.warning(f"Failed to send to client: {e}")
+                        disconnected.add(client)
+            except Exception as e:
+                logger.error(f"Broadcast error for metric {name}: {e}")
+
+        # Remove disconnected clients
+        if disconnected:
+            self.clients -= disconnected
     
     def _publish_to_mqtt(self, metrics: Dict[str, float]):
         """Publish metrics to MQTT with Home Assistant auto-discovery."""

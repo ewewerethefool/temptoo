@@ -13,6 +13,7 @@ import sys
 import time
 import struct
 import traceback
+import os
 from collections import deque
 from datetime import datetime
 
@@ -86,7 +87,40 @@ WS_HISTORY_BUFFER = deque(maxlen=WS_HISTORY)
 METRIC_LAST = {}
 METRIC_LAST_TS = {}
 
+# State for accumulating energy - will be persisted to a file
+ENERGY_STATE = {
+    "basen_charge_total_kwh": 0.0,
+    "basen_discharge_total_kwh": 0.0,
+}
+ENERGY_STATE_FILE = "/home/jimmy/Arduino/ivegotthepower/power_bridge/energy_state.json"
+
 mqtt_client = None
+
+
+# ---------------------------------------------------------------------------
+# State Persistence
+# ---------------------------------------------------------------------------
+
+def save_energy_state():
+    """Save the energy state to a file."""
+    try:
+        with open(ENERGY_STATE_FILE, "w") as f:
+            json.dump(ENERGY_STATE, f)
+    except Exception as e:
+        print(f"[state] Error saving state: {e}", file=sys.stderr)
+
+def load_energy_state():
+    """Load the energy state from a file."""
+    global ENERGY_STATE
+    try:
+        if os.path.exists(ENERGY_STATE_FILE):
+            with open(ENERGY_STATE_FILE, "r") as f:
+                loaded_state = json.load(f)
+                ENERGY_STATE["basen_charge_total_kwh"] = loaded_state.get("basen_charge_total_kwh", 0.0)
+                ENERGY_STATE["basen_discharge_total_kwh"] = loaded_state.get("basen_discharge_total_kwh", 0.0)
+                print(f"[state] Loaded energy state: {ENERGY_STATE}", file=sys.stderr)
+    except Exception as e:
+        print(f"[state] Error loading state: {e}", file=sys.stderr)
 
 
 # ---------------------------------------------------------------------------
@@ -110,7 +144,7 @@ def setup_mqtt():
         "pv_voltage": ("PV Voltage", "V", "voltage"),
         "battery_amps": ("Battery Current", "A", "current"),
         "target_voltage": ("Target Voltage", "V", "voltage"),
-        "kwh": ("Energy", "kWh", "energy"),
+        "kwh": ("Solar Production", "kWh", "energy"),
         "charge_time": ("Charge Time", "min", None),
         "mode": ("Charge Mode", None, None),
     }
@@ -130,7 +164,6 @@ def setup_mqtt():
             config["unit_of_measurement"] = unit
         if device_class:
             config["device_class"] = device_class
-            # Energy sensors need total_increasing for HA energy dashboard
             if device_class == "energy":
                 config["state_class"] = "total_increasing"
             else:
@@ -172,14 +205,66 @@ def setup_mqtt():
             config["unit_of_measurement"] = unit
         if device_class:
             config["device_class"] = device_class
-            # Energy sensors need total_increasing for HA energy dashboard
-            if device_class == "energy":
-                config["state_class"] = "total_increasing"
-            else:
+            if device_class == "power":
                 config["state_class"] = "measurement"
         
         mqtt_client.publish(f"homeassistant/sensor/magnum_inv_{key}/config", json.dumps(config), retain=True)
-    
+
+    # Basen BMS discovery
+    basen_sensors = {
+        "status/pack_voltage_v": ("Pack Voltage", "V", "voltage"),
+        "status/current_a": ("Pack Current", "A", "current"),
+        "status/power_w": ("Pack Power", "W", "power"),
+        "status/soc_pct": ("State of Charge", "%", "battery"),
+        "status/temp_avg_c": ("Average Temperature", "°C", "temperature"),
+        "info/remaining_capacity_ah": ("Remaining Capacity", "Ah", None),
+        "energy/charged": ("Energy Charged", "kWh", "energy"),
+        "energy/discharged": ("Energy Discharged", "kWh", "energy"),
+    }
+
+    for key, (name, unit, device_class) in basen_sensors.items():
+        config = {
+            "name": f"Basen {name}",
+            "state_topic": f"basen/{key}",
+            "unique_id": f"basen_{key.replace('/', '_')}",
+            "device": {
+                "identifiers": ["basen_bms"],
+                "name": "Basen Battery BMS",
+                "manufacturer": "Basen"
+            }
+        }
+        if unit:
+            config["unit_of_measurement"] = unit
+        if device_class:
+            config["device_class"] = device_class
+            if device_class in ["power", "voltage", "current", "battery", "temperature"]:
+                config["state_class"] = "measurement"
+            if device_class == "energy":
+                config["state_class"] = "total_increasing"
+
+        mqtt_client.publish(f"homeassistant/sensor/basen_{key.replace('/', '_')}/config", json.dumps(config), retain=True)
+
+    # Home Consumption Sensor (Template)
+    config = {
+        "name": "Home Energy Consumption",
+        "state_topic": "homeassistant/sensor/home_consumption/state",
+        "unique_id": "home_energy_consumption",
+        "device_class": "energy",
+        "unit_of_measurement": "kWh",
+        "state_class": "total_increasing",
+        "icon": "mdi:home-lightning-bolt",
+        "device": {
+            "identifiers": ["power_system_agg"],
+            "name": "Power System",
+            "manufacturer": "Custom"
+        }
+    }
+    # This sensor is calculated inside HA, we just need to create it
+    # The value will be published by a template sensor in configuration.yaml
+    # We publish the config here so it's auto-discovered.
+    mqtt_client.publish("homeassistant/sensor/home_consumption/config", json.dumps(config), retain=True)
+
+
     print(json.dumps({"mqtt": "connected", "broker": MQTT_BROKER}), file=sys.stderr)
 
 
@@ -609,6 +694,10 @@ async def magnum_serial_task():
                         ptype, data = identify_packet(packet)
                         
                         if ptype != "UNKNOWN" and data:
+                            # --- DIAGNOSTIC LOGGING ---
+                            print(f"[magnum] RAW_DATA {ptype}: {data}", file=sys.stderr)
+                            # --------------------------
+
                             # Log packets for debugging
                             if packet_count <= 10 or packet_count % 50 == 0:
                                 print(f"[magnum] #{packet_count} {ptype}: {len(data)} metrics", file=sys.stderr)
@@ -618,20 +707,19 @@ async def magnum_serial_task():
                                 if isinstance(value, (int, float)):
                                     # Determine topic prefix based on key
                                     if key.startswith("PT_"):
-                                        topic = f"pt100.{key[3:]}"  # Remove PT_ prefix
+                                        topic_key = key[3:].lower()
+                                        await publish_metric(f"pt100.{topic_key}", value)
                                     elif key.startswith("INV_"):
-                                        topic = f"magnum.{key}"  # Keep INV_ prefix
+                                        topic_key = key[4:].lower()
+                                        await publish_metric(f"magnum.inverter.{topic_key}", value)
                                     elif key.startswith("REMOTE_"):
-                                        topic = f"magnum.{key}"  # Keep REMOTE_ prefix
+                                        topic_key = key[7:].lower()
+                                        await publish_metric(f"magnum.remote.{topic_key}", value)
                                     elif key.startswith("BMK_"):
-                                        topic = f"magnum.{key}"  # Keep BMK_ prefix
+                                        topic_key = key[4:].lower()
+                                        await publish_metric(f"magnum.bmk.{topic_key}", value)
                                     else:
-                                        topic = f"magnum.{key}"
-                                    
-                                    if packet_count <= 2:  # Debug first packets
-                                        print(f"[magnum]   {topic} = {value}", file=sys.stderr)
-                                    
-                                    await publish_metric(topic, value)
+                                        await publish_metric(f"magnum.{key.lower()}", value)
                             
                             # Broadcast to WebSocket
                             await broadcast({
@@ -751,13 +839,32 @@ async def basen_task():
             if "temp_avg_c" in frame:
                 loop.create_task(publish_metric("basen.status.temp_avg_c", frame["temp_avg_c"]))
             
-            # Derived power
+            # Derived power and energy
             v = frame.get("pack_voltage_v")
             i = frame.get("pack_current_a")
-            if v and i:
+            if v is not None and i is not None:
                 power = v * i
                 loop.create_task(publish_metric("basen.status.power_w", round(power, 1)))
-        
+                
+                # Energy calculation
+                now = time.time()
+                metric_id = "basen.status.power_w"
+                if metric_id in METRIC_LAST_TS:
+                    dt = now - METRIC_LAST_TS[metric_id]
+                    # Riemann sum integration for energy (W -> kWh)
+                    energy_kwh = (power * dt) / (3600 * 1000)
+
+                    if power > 0: # Charging
+                        ENERGY_STATE["basen_charge_total_kwh"] += energy_kwh
+                        loop.create_task(publish_metric("basen.energy.charged", round(ENERGY_STATE["basen_charge_total_kwh"], 4)))
+                    else: # Discharging
+                        ENERGY_STATE["basen_discharge_total_kwh"] -= energy_kwh # power is negative, so subtract to make it positive
+                        loop.create_task(publish_metric("basen.energy.discharged", round(ENERGY_STATE["basen_discharge_total_kwh"], 4)))
+                    
+                    # Persist state periodically
+                    if int(now) % 60 == 0:
+                        save_energy_state()
+
         elif name == "GENERAL_INFO":
             if "cell_count" in frame:
                 loop.create_task(publish_metric("basen.info.cell_count", frame["cell_count"]))
@@ -830,6 +937,9 @@ async def basen_task():
 async def main():
     """Start all tasks."""
     
+    # Load persisted state on startup
+    load_energy_state()
+
     # Setup MQTT
     setup_mqtt()
     
@@ -848,6 +958,7 @@ async def main():
     finally:
         server.close()
         await server.wait_closed()
+        save_energy_state() # Save state on exit
 
 
 if __name__ == "__main__":
@@ -855,3 +966,4 @@ if __name__ == "__main__":
         asyncio.run(main())
     except KeyboardInterrupt:
         print("\n[bridge] Interrupted by user", file=sys.stderr)
+        save_energy_state()
