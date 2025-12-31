@@ -24,12 +24,13 @@ void setup_bme280_mqtt() {
 
   unsigned status;
   
-  Wire.begin(8, 9); // Explicitly begin I2C on SDA=8, SCL=9
-  delay(100); // Add a small delay
+  // The board initializes the I2C bus. We just need to begin the sensor.
+  // Wire.begin(8, 9); // Explicitly begin I2C on SDA=8, SCL=9 - THIS IS THE CONFLICT
+  // delay(100); // Add a small delay
   // default settings
   status = bme.begin(0x76);  
   if (!status) {
-    Serial.println("Could not find a valid BME280 sensor, check wiring!");
+    Serial.println("Could not find a valid BME280 sensor, check wiring and address!");
     while (1);
   }
   
