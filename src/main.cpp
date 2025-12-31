@@ -59,13 +59,13 @@ void publish_ha_discovery() {
     JsonDocument doc;
     char buffer[1024];
 
-    // Base device information
-    doc["device"]["identifiers"][0] = device_id;
-    doc["device"]["name"] = device_name;
-    doc["device"]["manufacturer"] = "Waveshare";
-    doc["device"]["model"] = "ESP32-S3-Touch-LCD-5 with BME280";
-
-    // Temperature Sensor
+    // --- Temperature Sensor ---
+    doc.clear();
+    JsonObject device = doc.createNestedObject("device");
+    device["identifiers"][0] = device_id;
+    device["name"] = device_name;
+    device["manufacturer"] = "Waveshare";
+    device["model"] = "ESP32-S3-Touch-LCD-5 with BME280";
     doc["name"] = "Temperature";
     doc["unique_id"] = device_id + "_temperature";
     doc["state_topic"] = state_topic;
@@ -74,10 +74,16 @@ void publish_ha_discovery() {
     doc["unit_of_measurement"] = "°C";
     doc["availability_topic"] = availability_topic;
     serializeJson(doc, buffer);
-    String topic = "homeassistant/sensor/" + device_id + "_temperature/config";
-    client.publish(topic.c_str(), buffer, true);
+    String temp_topic = "homeassistant/sensor/" + device_id + "_temperature/config";
+    client.publish(temp_topic.c_str(), buffer, true);
 
-    // Humidity Sensor
+    // --- Humidity Sensor ---
+    doc.clear();
+    device = doc.createNestedObject("device");
+    device["identifiers"][0] = device_id;
+    device["name"] = device_name;
+    device["manufacturer"] = "Waveshare";
+    device["model"] = "ESP32-S3-Touch-LCD-5 with BME280";
     doc["name"] = "Humidity";
     doc["unique_id"] = device_id + "_humidity";
     doc["state_topic"] = state_topic;
@@ -85,11 +91,17 @@ void publish_ha_discovery() {
     doc["device_class"] = "humidity";
     doc["unit_of_measurement"] = "%";
     doc["availability_topic"] = availability_topic;
-    String topic = "homeassistant/sensor/" + device_id + "_humidity/config";
-    client.publish(topic.c_str(), buffer, true);
-    client.publish("homeassistant/sensor/" + device_id + "_humidity/config", buffer, true);
+    serializeJson(doc, buffer);
+    String hum_topic = "homeassistant/sensor/" + device_id + "_humidity/config";
+    client.publish(hum_topic.c_str(), buffer, true);
 
-    // Pressure Sensor
+    // --- Pressure Sensor ---
+    doc.clear();
+    device = doc.createNestedObject("device");
+    device["identifiers"][0] = device_id;
+    device["name"] = device_name;
+    device["manufacturer"] = "Waveshare";
+    device["model"] = "ESP32-S3-Touch-LCD-5 with BME280";
     doc["name"] = "Pressure";
     doc["unique_id"] = device_id + "_pressure";
     doc["state_topic"] = state_topic;
@@ -97,9 +109,9 @@ void publish_ha_discovery() {
     doc["device_class"] = "pressure";
     doc["unit_of_measurement"] = "hPa";
     doc["availability_topic"] = availability_topic;
-    String topic = "homeassistant/sensor/" + device_id + "_pressure/config";
-    client.publish(topic.c_str(), buffer, true);
-    client.publish("homeassistant/sensor/" + device_id + "_pressure/config", buffer, true);
+    serializeJson(doc, buffer);
+    String pres_topic = "homeassistant/sensor/" + device_id + "_pressure/config";
+    client.publish(pres_topic.c_str(), buffer, true);
 }
 
 // Update clock display
