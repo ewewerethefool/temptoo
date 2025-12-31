@@ -31,12 +31,15 @@ const int mqtt_port = 1883;
 
 // --- Unique Device Identification ---
 // DEVICE_LOCATION is set in platformio.ini
-String device_id = "esp32-ui-" + String(DEVICE_LOCATION);
-String device_name = String(DEVICE_LOCATION) + " Environment Sensor";
+#define STRINGIFY(x) #x
+#define TOSTRING(x) STRINGIFY(x)
+const char* device_location = TOSTRING(DEVICE_LOCATION);
+String device_id = "esp32-ui-" + String(device_location);
+String device_name = String(device_location) + " Environment Sensor";
 
 // --- MQTT Topics ---
-String state_topic = String(DEVICE_LOCATION) + "/sensor/bme280";
-String availability_topic = String(DEVICE_LOCATION) + "/sensor/bme280/status";
+String state_topic = String(device_location) + "/sensor/bme280";
+String availability_topic = String(device_location) + "/sensor/bme280/status";
 
 const char* mqtt_topic_subscribe[] = {"basen/#", "magnum/#"};
 const int num_topics = 2;
@@ -53,7 +56,7 @@ const int   daylightOffset_sec = 0;
 
 // --- Home Assistant MQTT Discovery ---
 void publish_ha_discovery() {
-    DynamicJsonDocument doc(1024);
+    JsonDocument doc;
     char buffer[1024];
 
     // Base device information
@@ -71,7 +74,8 @@ void publish_ha_discovery() {
     doc["unit_of_measurement"] = "°C";
     doc["availability_topic"] = availability_topic;
     serializeJson(doc, buffer);
-    client.publish("homeassistant/sensor/" + device_id + "_temperature/config", buffer, true);
+    String topic = "homeassistant/sensor/" + device_id + "_temperature/config";
+    client.publish(topic.c_str(), buffer, true);
 
     // Humidity Sensor
     doc["name"] = "Humidity";
@@ -81,7 +85,8 @@ void publish_ha_discovery() {
     doc["device_class"] = "humidity";
     doc["unit_of_measurement"] = "%";
     doc["availability_topic"] = availability_topic;
-    serializeJson(doc, buffer);
+    String topic = "homeassistant/sensor/" + device_id + "_humidity/config";
+    client.publish(topic.c_str(), buffer, true);
     client.publish("homeassistant/sensor/" + device_id + "_humidity/config", buffer, true);
 
     // Pressure Sensor
@@ -92,7 +97,8 @@ void publish_ha_discovery() {
     doc["device_class"] = "pressure";
     doc["unit_of_measurement"] = "hPa";
     doc["availability_topic"] = availability_topic;
-    serializeJson(doc, buffer);
+    String topic = "homeassistant/sensor/" + device_id + "_pressure/config";
+    client.publish(topic.c_str(), buffer, true);
     client.publish("homeassistant/sensor/" + device_id + "_pressure/config", buffer, true);
 }
 
@@ -336,7 +342,7 @@ void loop() {
         float pres = bme.readPressure() / 100.0F; // Convert to hPa
 
         if (!isnan(temp) && !isnan(hum) && !isnan(pres)) {
-            DynamicJsonDocument doc(256);
+            JsonDocument doc;
             doc["temperature"] = temp;
             doc["humidity"] = hum;
             doc["pressure"] = pres;
