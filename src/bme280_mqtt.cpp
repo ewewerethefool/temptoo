@@ -25,7 +25,7 @@ void setup_bme280_mqtt() {
   unsigned status;
   
   // default settings
-  status = bme.begin();  
+  status = bme.begin(0x76);  
   if (!status) {
     Serial.println("Could not find a valid BME280 sensor, check wiring!");
     while (1);

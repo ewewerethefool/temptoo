@@ -291,11 +291,12 @@ void setup() {
     Serial.println("Step 3: Initializing BME280 Sensor");
     Wire.begin(8, 9); // Explicitly begin I2C on SDA=8, SCL=9
     delay(100); // Add a small delay
-    if (!bme.begin(0x76)) {
-        Serial.println("Could not find a valid BME280 sensor, check wiring!");
-    } else {
-        Serial.println("BME280 Sensor Found!");
-    }
+    // MOVED to bme280_mqtt.cpp
+    // if (!bme.begin(0x76)) {
+    //     Serial.println("Could not find a valid BME280 sensor, check wiring!");
+    // } else {
+    //     Serial.println("BME280 Sensor Found!");
+    // }
 
     // 4) Initialize the UI
     Serial.println("Step 4: Initializing UI");
