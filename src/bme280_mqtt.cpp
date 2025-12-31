@@ -24,6 +24,8 @@ void setup_bme280_mqtt() {
 
   unsigned status;
   
+  Wire.begin(8, 9); // Explicitly begin I2C on SDA=8, SCL=9
+  delay(100); // Add a small delay
   // default settings
   status = bme.begin(0x76);  
   if (!status) {
@@ -31,7 +33,7 @@ void setup_bme280_mqtt() {
     while (1);
   }
   
-  Serial.println("-- Default Test --");
+  Serial.println("-- BME280 Initialized --");
 }
 
 void loop_bme280_mqtt() { 

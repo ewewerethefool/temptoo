@@ -287,29 +287,18 @@ void setup() {
     lv_obj_set_style_outline_width(root, 0, 0);
     lv_obj_set_style_shadow_width(root, 0, 0);
 
-    // 3) Initialize the BME280 Sensor
-    Serial.println("Step 3: Initializing BME280 Sensor");
-    Wire.begin(8, 9); // Explicitly begin I2C on SDA=8, SCL=9
-    delay(100); // Add a small delay
-    // MOVED to bme280_mqtt.cpp
-    // if (!bme.begin(0x76)) {
-    //     Serial.println("Could not find a valid BME280 sensor, check wiring!");
-    // } else {
-    //     Serial.println("BME280 Sensor Found!");
-    // }
-
-    // 4) Initialize the UI
-    Serial.println("Step 4: Initializing UI");
+    // 3) Initialize the UI
+    Serial.println("Step 3: Initializing UI");
     lvgl_port_lock(-1);
     ui_init();
     lvgl_port_unlock();
     g_ui_inited = true;
 
-    // 5) Create LVGL timers
+    // 4) Create LVGL timers
     lv_timer_create(ui_timer_cb, 50, NULL);     // UI updates every 50ms
     lv_timer_create(clock_timer_cb, 1000, NULL); // Clock updates every 1 second
 
-    // 6) Initialize WiFi (required before MQTT)
+    // 5) Initialize WiFi (required before MQTT)
     Serial.println("Step 5: Initializing WiFi");
     WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
     
@@ -333,12 +322,12 @@ void setup() {
         Serial.println("\nFailed to connect to WiFi");
     }
 
-    // 7) Initialize MQTT
+    // 6) Initialize MQTT
     Serial.println("Step 6: Initializing MQTT");
     client.setServer(mqtt_server, mqtt_port);
     client.setCallback(mqtt_callback);
 
-    // 8) Initialize BME280
+    // 7) Initialize BME280
     Serial.println("Step 7: Initializing BME280");
     setup_bme280_mqtt();
 
