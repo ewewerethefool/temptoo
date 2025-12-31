@@ -8,6 +8,7 @@
 #include "lvgl_v8_port.h"
 #include "wifi_config.h"
 #include "ui_updater.h"
+#include "bme280_mqtt.h"
 
 #include <PubSubClient.h> // Using MQTT instead of WebSockets
 
@@ -21,7 +22,7 @@ static Board *g_board = nullptr;
 static bool   g_ui_inited = false;
 
 // --- BME280 Sensor Configuration ---
-Adafruit_BME280 bme; // I2C
+// Adafruit_BME280 bme; // I2C - MOVED to bme280_mqtt.cpp
 unsigned long lastBmeRead = 0;
 const long bmeReadInterval = 60000; // Read every 60 seconds
 
@@ -289,6 +290,7 @@ void setup() {
     // 3) Initialize the BME280 Sensor
     Serial.println("Step 3: Initializing BME280 Sensor");
     Wire.begin(8, 9); // Explicitly begin I2C on SDA=8, SCL=9
+    delay(100); // Add a small delay
     if (!bme.begin(0x76)) {
         Serial.println("Could not find a valid BME280 sensor, check wiring!");
     } else {
@@ -335,6 +337,10 @@ void setup() {
     client.setServer(mqtt_server, mqtt_port);
     client.setCallback(mqtt_callback);
 
+    // 8) Initialize BME280
+    Serial.println("Step 7: Initializing BME280");
+    setup_bme280_mqtt();
+
     Serial.println("[ivegotthepower] Setup complete");
 }
 
@@ -349,28 +355,7 @@ void loop() {
     unsigned long now = millis();
     if (now - lastBmeRead > bmeReadInterval) {
         lastBmeRead = now;
-
-        float temp = bme.readTemperature();
-        float hum = bme.readHumidity();
-        float pres = bme.readPressure() / 100.0F; // Convert to hPa
-
-        if (!isnan(temp) && !isnan(hum) && !isnan(pres)) {
-            JsonDocument doc;
-            doc["temperature"] = temp;
-            doc["humidity"] = hum;
-            doc["pressure"] = pres;
-
-            char buffer[256];
-            serializeJson(doc, buffer);
-            
-            if (client.publish(state_topic.c_str(), buffer)) {
-                Serial.printf("Published BME280 data: %s\n", buffer);
-            } else {
-                Serial.println("Failed to publish BME280 data.");
-            }
-        } else {
-            Serial.println("Failed to read from BME280 sensor.");
-        }
+        loop_bme280_mqtt();
     }
 
     delay(10);
