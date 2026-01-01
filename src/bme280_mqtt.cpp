@@ -4,6 +4,7 @@
 #include <WiFi.h>
 #include <PubSubClient.h>
 #include "bme280_mqtt.h"
+#include <ArduinoJson.h>
 
 Adafruit_BME280 bme; // I2C
 
@@ -15,11 +16,19 @@ void setup_bme280_mqtt(TwoWire *i2c_bus) {
     }
 }
 
-void loop_bme280_mqtt() { 
+void loop_bme280_mqtt(PubSubClient &client, const char* state_topic, const char* availability_topic) { 
   float temperature = bme.readTemperature();
   float humidity = bme.readHumidity();
   float pressure = bme.readPressure() / 100.0F;
 
+  // Check if any reading failed
+  if (isnan(temperature) || isnan(humidity) || isnan(pressure)) {
+      Serial.println("Failed to read from BME sensor!");
+      client.publish(availability_topic, "offline", true);
+      return;
+  }
+
+  Serial.println("-- BME280 Reading --");
   Serial.print("Temperature = ");
   Serial.print(temperature);
   Serial.println(" *C");
@@ -31,16 +40,18 @@ void loop_bme280_mqtt() {
   Serial.print("Pressure = ");
   Serial.print(pressure);
   Serial.println(" hPa");
+  Serial.println();
 
-  char tempString[8];
-  dtostrf(temperature, 1, 2, tempString);
-  client.publish("bme280/temperature", tempString);
+  // Create JSON payload
+  JsonDocument doc;
+  doc["temperature"] = temperature;
+  doc["humidity"] = humidity;
+  doc["pressure"] = pressure;
 
-  char humString[8];
-  dtostrf(humidity, 1, 2, humString);
-  client.publish("bme280/humidity", humString);
+  char buffer[256];
+  size_t n = serializeJson(doc, buffer);
 
-  char presString[8];
-  dtostrf(pressure, 1, 2, presString);
-  client.publish("bme280/pressure", presString);
+  // Publish sensor data and availability
+  client.publish(state_topic, buffer, n);
+  client.publish(availability_topic, "online", true);
 }

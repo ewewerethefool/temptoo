@@ -12,6 +12,8 @@
 
 #include <PubSubClient.h> // Using MQTT instead of WebSockets
 
+bool ha_discovery_published = false;
+
 // BME280 Sensor Libraries
 #include <Wire.h>
 #include <Adafruit_Sensor.h>
@@ -22,25 +24,20 @@ static Board *g_board = nullptr;
 static bool   g_ui_inited = false;
 
 // --- BME280 Sensor Configuration ---
+TwoWire I2C_Bus2 = TwoWire(1); // Create a new I2C bus instance
 // Adafruit_BME280 bme; // I2C - MOVED to bme280_mqtt.cpp
 unsigned long lastBmeRead = 0;
-const long bmeReadInterval = 60000; // Read every 60 seconds
+const long bmeReadInterval = 15000; // Read every 15 seconds
 
 // --- MQTT Configuration ---
 const char* mqtt_server = "192.168.1.235";
 const int mqtt_port = 1883;
 
-// --- Unique Device Identification ---
-// DEVICE_LOCATION is set in platformio.ini
-#define STRINGIFY(x) #x
-#define TOSTRING(x) STRINGIFY(x)
-const char* device_location = TOSTRING(DEVICE_LOCATION);
-String device_id = "esp32-ui-" + String(device_location);
-String device_name = String(device_location) + " Environment Sensor";
-
-// --- MQTT Topics ---
-String state_topic = String(device_location) + "/sensor/bme280";
-String availability_topic = String(device_location) + "/sensor/bme280/status";
+// --- Unique Device Identification & MQTT Topics ---
+const char* device_id = "powerhouse_bme280";
+const char* device_name = "Powerhouse Environment Sensor";
+const char* state_topic = "powerhouse/sensor/bme280/state";
+const char* availability_topic = "powerhouse/sensor/bme280/status";
 
 const char* mqtt_topic_subscribe[] = {"basen/#", "magnum/#"};
 const int num_topics = 2;
@@ -67,16 +64,15 @@ void publish_ha_discovery() {
     device["name"] = device_name;
     device["manufacturer"] = "Waveshare";
     device["model"] = "ESP32-S3-Touch-LCD-5 with BME280";
-    doc["name"] = "Temperature";
-    doc["unique_id"] = device_id + "_temperature";
+    doc["name"] = "Powerhouse Temperature";
+    doc["unique_id"] = "powerhouse_bme280_temperature";
     doc["state_topic"] = state_topic;
     doc["value_template"] = "{{ value_json.temperature }}";
     doc["device_class"] = "temperature";
     doc["unit_of_measurement"] = "°C";
     doc["availability_topic"] = availability_topic;
     serializeJson(doc, buffer);
-    String temp_topic = "homeassistant/sensor/" + device_id + "_temperature/config";
-    client.publish(temp_topic.c_str(), buffer, true);
+    client.publish("homeassistant/sensor/powerhouse_bme280_temperature/config", buffer, true);
 
     // --- Humidity Sensor ---
     doc.clear();
@@ -85,16 +81,15 @@ void publish_ha_discovery() {
     device["name"] = device_name;
     device["manufacturer"] = "Waveshare";
     device["model"] = "ESP32-S3-Touch-LCD-5 with BME280";
-    doc["name"] = "Humidity";
-    doc["unique_id"] = device_id + "_humidity";
+    doc["name"] = "Powerhouse Humidity";
+    doc["unique_id"] = "powerhouse_bme280_humidity";
     doc["state_topic"] = state_topic;
     doc["value_template"] = "{{ value_json.humidity }}";
     doc["device_class"] = "humidity";
     doc["unit_of_measurement"] = "%";
     doc["availability_topic"] = availability_topic;
     serializeJson(doc, buffer);
-    String hum_topic = "homeassistant/sensor/" + device_id + "_humidity/config";
-    client.publish(hum_topic.c_str(), buffer, true);
+    client.publish("homeassistant/sensor/powerhouse_bme280_humidity/config", buffer, true);
 
     // --- Pressure Sensor ---
     doc.clear();
@@ -103,16 +98,15 @@ void publish_ha_discovery() {
     device["name"] = device_name;
     device["manufacturer"] = "Waveshare";
     device["model"] = "ESP32-S3-Touch-LCD-5 with BME280";
-    doc["name"] = "Pressure";
-    doc["unique_id"] = device_id + "_pressure";
+    doc["name"] = "Powerhouse Pressure";
+    doc["unique_id"] = "powerhouse_bme280_pressure";
     doc["state_topic"] = state_topic;
     doc["value_template"] = "{{ value_json.pressure }}";
     doc["device_class"] = "pressure";
-    doc["unit_of_measurement"] = "hPa";
+    doc["unit_of_measurement"] = "mbar";
     doc["availability_topic"] = availability_topic;
     serializeJson(doc, buffer);
-    String pres_topic = "homeassistant/sensor/" + device_id + "_pressure/config";
-    client.publish(pres_topic.c_str(), buffer, true);
+    client.publish("homeassistant/sensor/powerhouse_bme280_pressure/config", buffer, true);
 }
 
 // Update clock display
@@ -201,12 +195,18 @@ void mqtt_reconnect() {
   while (!client.connected()) {
     Serial.print("Attempting MQTT connection...");
     // Attempt to connect with a unique client ID and Last Will & Testament
-    if (client.connect(device_id.c_str(), availability_topic.c_str(), 1, true, "offline")) {
+    if (client.connect(device_id, availability_topic, 1, true, "offline")) {
       Serial.println("connected");
-      // Publish HA discovery messages
-      publish_ha_discovery();
       // Announce online status
-      client.publish(availability_topic.c_str(), "online", true);
+      client.publish(availability_topic, "online", true);
+      
+      // Publish HA discovery messages only once
+      if (!ha_discovery_published) {
+        delay(2500); // Wait 2.5 seconds for broker to be ready
+        publish_ha_discovery();
+        ha_discovery_published = true;
+      }
+
       // Subscribe to all relevant topics
       for (int i = 0; i < num_topics; i++) {
         client.subscribe(mqtt_topic_subscribe[i]);
@@ -260,8 +260,8 @@ void setup() {
 
     // 3) Initialize BME280 Sensor
     Serial.println("Step 3: Initializing BME280");
-    TwoWire *i2c_bus = g_board->getIO_Expander()->getBus()->getHandle();
-    setup_bme280_mqtt(i2c_bus);
+    I2C_Bus2.begin(8, 9); // SDA=8, SCL=9
+    setup_bme280_mqtt(&I2C_Bus2);
 
     // 4) Create LVGL timers
     lv_timer_create(ui_timer_cb, 50, NULL);     // UI updates every 50ms
@@ -310,7 +310,7 @@ void loop() {
     unsigned long now = millis();
     if (now - lastBmeRead > bmeReadInterval) {
         lastBmeRead = now;
-        loop_bme280_mqtt();
+        loop_bme280_mqtt(client, state_topic, availability_topic);
     }
 
     delay(10);
