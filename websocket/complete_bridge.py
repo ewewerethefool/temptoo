@@ -91,6 +91,9 @@ METRIC_LAST_TS = {}
 ENERGY_STATE = {
     "basen_charge_total_kwh": 0.0,
     "basen_discharge_total_kwh": 0.0,
+    "generator_total_kwh": 0.0,
+    "home_total_kwh": 0.0,
+    "solar_total_kwh": 0.0,
 }
 ENERGY_STATE_FILE = "/home/jimmy/Arduino/ivegotthepower/power_bridge/energy_state.json"
 
@@ -118,6 +121,9 @@ def load_energy_state():
                 loaded_state = json.load(f)
                 ENERGY_STATE["basen_charge_total_kwh"] = loaded_state.get("basen_charge_total_kwh", 0.0)
                 ENERGY_STATE["basen_discharge_total_kwh"] = loaded_state.get("basen_discharge_total_kwh", 0.0)
+                ENERGY_STATE["generator_total_kwh"] = loaded_state.get("generator_total_kwh", 0.0)
+                ENERGY_STATE["home_total_kwh"] = loaded_state.get("home_total_kwh", 0.0)
+                ENERGY_STATE["solar_total_kwh"] = loaded_state.get("solar_total_kwh", 0.0)
                 print(f"[state] Loaded energy state: {ENERGY_STATE}", file=sys.stderr)
     except Exception as e:
         print(f"[state] Error loading state: {e}", file=sys.stderr)
@@ -187,6 +193,7 @@ def setup_mqtt():
         "mode": ("Mode", None, None),
         "fault": ("Fault", None, None),
         "model": ("Model", None, None),
+        "generator_kwh": ("Generator Energy", "kWh", "energy"),
     }
     
     for key, (name, unit, device_class) in inv_sensors.items():
@@ -244,11 +251,11 @@ def setup_mqtt():
 
         mqtt_client.publish(f"homeassistant/sensor/basen_{key.replace('/', '_')}/config", json.dumps(config), retain=True)
 
-    # Home Consumption Sensor (Template)
+    # Home Consumption Sensor (Calculated by this bridge)
     config = {
         "name": "Home Energy Consumption",
         "state_topic": "homeassistant/sensor/home_consumption/state",
-        "unique_id": "home_energy_consumption",
+        "unique_id": "home_energy_consumption_kwh",
         "device_class": "energy",
         "unit_of_measurement": "kWh",
         "state_class": "total_increasing",
@@ -259,10 +266,7 @@ def setup_mqtt():
             "manufacturer": "Custom"
         }
     }
-    # This sensor is calculated inside HA, we just need to create it
-    # The value will be published by a template sensor in configuration.yaml
-    # We publish the config here so it's auto-discovered.
-    mqtt_client.publish("homeassistant/sensor/home_consumption/config", json.dumps(config), retain=True)
+    mqtt_client.publish("homeassistant/sensor/home_consumption_kwh/config", json.dumps(config), retain=True)
 
 
     print(json.dumps({"mqtt": "connected", "broker": MQTT_BROKER}), file=sys.stderr)
@@ -319,6 +323,10 @@ async def publish_metric(metric_id, value):
             # magnum.INV_vdc -> magnum/inverter/vdc
             key = parts[1][4:].lower()  # Remove "INV_" prefix
             publish_mqtt(f"magnum/inverter/{key}", value)
+        elif len(parts) >= 2 and parts[1].startswith("inverter_"):
+            # magnum.inverter_generator_kwh -> magnum/inverter/generator_kwh
+            key = parts[1][9:].lower()
+            publish_mqtt(f"magnum/inverter/{key}", value)
         elif parts[1] == "PT":
             # magnum.PT_* -> magnum/pt100/*
             key = "_".join(parts[1:]).lower()
@@ -328,8 +336,10 @@ async def publish_metric(metric_id, value):
         topic = "/".join(parts)
         publish_mqtt(topic, value)
     elif parts[0] == "pt100":
-        # pt100.target_voltage -> magnum/pt100/target_voltage  
-        publish_mqtt(f"magnum/{metric_id.replace('.', '/')}", value)
+        # pt100.kwh -> magnum/pt100/kwh
+        publish_mqtt(f"magnum/pt100/{parts[1]}", value)
+    elif metric_id == "home.consumption_kwh":
+        publish_mqtt("homeassistant/sensor/home_consumption/state", value)
 
 
 # ---------------------------------------------------------------------------
@@ -602,18 +612,25 @@ def identify_packet(packet: bytearray) -> tuple[str, dict]:
             if model in valid_models:
                 vdc = vals[2] / 10.0
                 adc = float(vals[3])  # Already correct value, don't divide
+                
+                # Calculate AC power from raw values
+                vac_in = float(vals[5])
+                aac_in = float(vals[14])
+                ac_in_power = vac_in * aac_in
+
                 return ("INV", {
                     "INV_vdc": vdc,
                     "INV_adc": adc,
-                    "INV_bat_temp": vals[9],  # Position 9, not 4
-                    "INV_tfmr_temp": vals[10],  # Position 10, not 5  
-                    "INV_fet_temp": vals[11],  # Position 11, not 6
-                    "INV_VACout": vals[4],  # Position 4
-                    "INV_VACin": vals[5],  # Position 5
-                    "INV_AACin": float(vals[14]),  # Position 14, not 16
-                    "INV_AACout": float(vals[15]),  # Position 15, not 8
-                    "INV_Hz": vals[16] / 10.0,  # Position 16, not 9
+                    "INV_bat_temp": vals[9],
+                    "INV_tfmr_temp": vals[10],
+                    "INV_fet_temp": vals[11],
+                    "INV_VACout": vals[4],
+                    "INV_VACin": vac_in,
+                    "INV_AACin": aac_in,
+                    "INV_AACout": float(vals[15]),
+                    "INV_Hz": vals[16] / 10.0,
                     "INV_power_w": vdc * abs(adc),
+                    "INV_ac_in_power_w": ac_in_power,
                     "INV_mode": vals[0],
                     "INV_fault": vals[1],
                     "INV_model": model,
@@ -677,6 +694,46 @@ async def magnum_serial_task():
                 if loop_count % 20 == 0:
                     await asyncio.sleep(0)  # Yield to other tasks
                 
+                # --- Energy Calculation ---
+                # Run this every loop iteration for accuracy
+                now = time.time()
+                
+                # Generator Energy (from AC_IN_POWER)
+                gen_power = METRIC_LAST.get("magnum.inverter.ac_in_power_w", 0.0)
+                if "magnum.inverter.ac_in_power_w" in METRIC_LAST_TS:
+                    dt = now - METRIC_LAST_TS["magnum.inverter.ac_in_power_w"]
+                    # Integrate power to get energy
+                    gen_energy_kwh = (gen_power * dt) / (3600 * 1000)
+                    if gen_energy_kwh > 0:
+                        ENERGY_STATE["generator_total_kwh"] += gen_energy_kwh
+                
+                # Home Energy Consumption
+                # Home = Solar + Inverter_AC_OUT - Battery_Charge
+                # Note: Inverter power is positive when inverting (discharging batt)
+                #       Battery power is positive when charging
+                solar_power = METRIC_LAST.get("pt100.power_w", 0.0) # We need to create this metric
+                inverter_power = METRIC_LAST.get("magnum.inverter.power_w", 0.0)
+                battery_charge_power = max(0, METRIC_LAST.get("basen.status.power_w", 0.0))
+
+                home_power = solar_power + inverter_power - battery_charge_power
+                
+                if "magnum.inverter.power_w" in METRIC_LAST_TS: # Use inverter as time reference
+                    dt = now - METRIC_LAST_TS["magnum.inverter.power_w"]
+                    home_energy_kwh = (home_power * dt) / (3600 * 1000)
+                    if home_energy_kwh > 0:
+                        ENERGY_STATE["home_total_kwh"] += home_energy_kwh
+
+                # Publish cumulative energy values periodically
+                if loop_count % 50 == 0: # Publish every ~250ms
+                    await publish_metric("magnum.inverter_generator_kwh", round(ENERGY_STATE["generator_total_kwh"], 4))
+                    await publish_metric("home.consumption_kwh", round(ENERGY_STATE["home_total_kwh"], 4))
+                    # Also re-publish solar total for HA energy dashboard
+                    solar_kwh = METRIC_LAST.get("pt100.kwh", 0.0)
+                    if solar_kwh > ENERGY_STATE["solar_total_kwh"]:
+                         ENERGY_STATE["solar_total_kwh"] = solar_kwh
+                    await publish_metric("pt100.kwh", round(ENERGY_STATE["solar_total_kwh"], 4))
+
+
                 if loop_count % 500 == 0:
                     print(f"[magnum] Still listening... (loop {loop_count})", file=sys.stderr)
                 
@@ -708,6 +765,9 @@ async def magnum_serial_task():
                                     # Determine topic prefix based on key
                                     if key.startswith("PT_"):
                                         topic_key = key[3:].lower()
+                                        # Corrected topic for solar kwh
+                                        if topic_key == "pt_kwh":
+                                            topic_key = "kwh"
                                         await publish_metric(f"pt100.{topic_key}", value)
                                     elif key.startswith("INV_"):
                                         topic_key = key[4:].lower()
@@ -854,10 +914,10 @@ async def basen_task():
                     # Riemann sum integration for energy (W -> kWh)
                     energy_kwh = (power * dt) / (3600 * 1000)
 
-                    if power > 0: # Charging
+                    if power > 5: # Charging (with a 5W threshold)
                         ENERGY_STATE["basen_charge_total_kwh"] += energy_kwh
                         loop.create_task(publish_metric("basen.energy.charged", round(ENERGY_STATE["basen_charge_total_kwh"], 4)))
-                    else: # Discharging
+                    elif power < -5: # Discharging (with a 5W threshold)
                         ENERGY_STATE["basen_discharge_total_kwh"] -= energy_kwh # power is negative, so subtract to make it positive
                         loop.create_task(publish_metric("basen.energy.discharged", round(ENERGY_STATE["basen_discharge_total_kwh"], 4)))
                     
